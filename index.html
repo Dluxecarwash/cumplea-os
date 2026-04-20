@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>CUMPLEAÑOS</title>
+  <meta charset="UTF-8">
+  <style>
+    body {
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      background-color: #f0f2f5;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      margin: 0;
+    }
+    .contenedor {
+      background: #ffffff;
+      padding: 30px;
+      border-radius: 16px;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.1);
+      width: 90%;
+      max-width: 750px;
+      text-align: center;
+      animation: fadeIn 0.7s ease-in-out;
+    }
+    h1 {
+      color: #1a237e;
+      margin-bottom: 20px;
+    }
+    .valor {
+      overflow-x: auto;
+      transition: all 0.3s ease;
+      opacity: 1;
+      transform: scale(1);
+    }
+    .valor-cargando {
+      opacity: 0.7;
+      transform: scale(0.98);
+    }
+    .valor-error {
+      background: #ffebee;
+      color: #c62828;
+      border: 2px solid #ffcdd2;
+      padding: 15px;
+      border-radius: 5px;
+    }
+    .tabla {
+      width: 100%;
+      border-collapse: collapse;
+      box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+    }
+    .tabla th, .tabla td {
+      padding: 10px;
+      border: 1px solid #ddd;
+      text-align: center;
+    }
+    .tabla th {
+      background-color: #1a237e;
+      color: white;
+      position: sticky;
+      top: 0;
+      z-index: 1;
+    }
+    .tabla tr:nth-child(even) {
+      background-color: #f9f9f9;
+    }
+    .estado {
+      margin-top: 15px;
+      font-size: 0.9rem;
+      color: #546e7a;
+    }
+    .estado-error {
+      color: #c62828;
+    }
+    button {
+      background-color: #1a237e;
+      color: white;
+      border: none;
+      padding: 12px 25px;
+      border-radius: 6px;
+      font-size: 1rem;
+      cursor: pointer;
+      transition: background-color 0.3s ease;
+      margin-top: 20px;
+    }
+    button:hover {
+      background-color: #0d1649;
+    }
+    button:disabled {
+      background-color: #b0bec5;
+      cursor: not-allowed;
+    }
+    .indicador {
+      height: 5px;
+      width: 100%;
+      background: #cfd8dc;
+      margin-top: 10px;
+      border-radius: 3px;
+      overflow: hidden;
+    }
+    .indicador-progreso {
+      height: 100%;
+      background: #4caf50;
+      width: 0%;
+      transition: width 0.3s ease-in-out;
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+  </style>
+</head>
+<body>
+  <div class="contenedor">
+    <h1>CUMPLEAÑOS</h1>
+    <div id="valor" class="valor">---</div>
+    <div class="indicador">
+      <div id="indicadorProgreso" class="indicador-progreso"></div>
+    </div>
+    <div id="estado" class="estado">Iniciando...</div>
+    <button id="btnActualizar" onclick="solicitarActualizacion()">Actualizar</button>
+  </div>
+
+  <script>
+    const CONFIG = {
+      intervaloNormal: 3000,
+      intervaloError: 10000,
+      timeoutPeticion: 5000,
+      maxReintentos: 3
+    };
+
+    const estado = {
+      valorActual: null,
+      ultimoExito: null,
+      estaCargando: false,
+      intentosFallidos: 0,
+      temporizador: null
+    };
+
+    const elementos = {
+      valor: document.getElementById('valor'),
+      estado: document.getElementById('estado'),
+      btnActualizar: document.getElementById('btnActualizar'),
+      indicadorProgreso: document.getElementById('indicadorProgreso')
+    };
+
+    const URL_SERVICIO = 'https://api.allorigins.win/raw?url=' + 
+      encodeURIComponent('https://docs.google.com/spreadsheets/d/e/2PACX-1vRfcmhYeZqdl6zS9NAx3zWBRiIts-0BDi9hiyngOCX34q3Px95hC3aM9epx62gzvtiAKbfGDCZAVrc4/pub?gid=0&single=true&output=csv');
+
+    function actualizarInterfaz(modo, mensaje, valorHTML) {
+      elementos.valor.className = `valor${modo === 'cargando' ? ' valor-cargando' : ''}${modo === 'error' ? ' valor-error' : ''}`;
+      elementos.estado.className = `estado ${modo === 'error' ? 'estado-error' : ''}`;
+
+      if (valorHTML !== undefined) {
+        elementos.valor.innerHTML = valorHTML;
+      }
+
+      elementos.estado.textContent = mensaje;
+      elementos.btnActualizar.disabled = estado.estaCargando;
+
+      if (modo === 'normal') {
+        elementos.indicadorProgreso.style.width = '100%';
+        setTimeout(() => {
+          elementos.indicadorProgreso.style.width = '0%';
+        }, 300);
+      }
+    }
+
+    async function fetchConTimeout(url, opciones = {}, timeout = CONFIG.timeoutPeticion) {
+      const controlador = new AbortController();
+      const idTimeout = setTimeout(() => controlador.abort(), timeout);
+      
+      try {
+        const respuesta = await fetch(url, {
+          ...opciones,
+          signal: controlador.signal
+        });
+        clearTimeout(idTimeout);
+        return respuesta;
+      } catch (error) {
+        clearTimeout(idTimeout);
+        throw error;
+      }
+    }
+
+    function procesarDatos(texto) {
+      const lineas = texto.trim().split('\n').slice(0, 10);
+      const datos = lineas.map(l => l.split(',').slice(0, 6));
+      const tablaHTML = `
+        <table class="tabla">
+          <thead>
+            <tr>${datos[0].map(h => `<th>${h}</th>`).join('')}</tr>
+          </thead>
+          <tbody>
+            ${datos.slice(1).map(fila =>
+              `<tr>${fila.map(celda => `<td>${celda}</td>`).join('')}</tr>`
+            ).join('')}
+          </tbody>
+        </table>`;
+      return tablaHTML;
+    }
+
+    async function cargarDatos() {
+      if (estado.estaCargando) return;
+
+      estado.estaCargando = true;
+      estado.intentosFallidos++;
+
+      actualizarInterfaz('cargando', `Actualizando... (Intento ${estado.intentosFallidos}/${CONFIG.maxReintentos})`, estado.valorActual || '---');
+
+      try {
+        const urlConCache = `${URL_SERVICIO}&_=${Date.now()}`;
+        const respuesta = await fetchConTimeout(urlConCache);
+
+        if (!respuesta.ok) throw new Error(`Error HTTP: ${respuesta.status}`);
+
+        const texto = await respuesta.text();
+        const tablaHTML = procesarDatos(texto);
+
+        estado.valorActual = tablaHTML;
+        estado.ultimoExito = new Date();
+        estado.intentosFallidos = 0;
+
+        actualizarInterfaz('normal', `Última actualización: ${estado.ultimoExito.toLocaleTimeString()}`, tablaHTML);
+        programarProximaActualizacion(CONFIG.intervaloNormal);
+
+      } catch (error) {
+        console.error('Error al cargar datos:', error);
+
+        if (estado.intentosFallidos >= CONFIG.maxReintentos) {
+          actualizarInterfaz('error', `Error: ${error.message}. Reintentando en ${CONFIG.intervaloError / 1000}s...`, estado.valorActual || 'Error');
+          programarProximaActualizacion(CONFIG.intervaloError);
+        } else {
+          setTimeout(cargarDatos, 1000);
+        }
+      } finally {
+        estado.estaCargando = false;
+      }
+    }
+
+    function programarProximaActualizacion(intervalo) {
+      clearTimeout(estado.temporizador);
+      estado.temporizador = setTimeout(cargarDatos, intervalo);
+    }
+
+    function solicitarActualizacion() {
+      if (estado.estaCargando) return;
+      clearTimeout(estado.temporizador);
+      cargarDatos();
+    }
+
+    function iniciar() {
+      cargarDatos();
+      elementos.btnActualizar.addEventListener('click', solicitarActualizacion);
+    }
+
+    document.addEventListener('DOMContentLoaded', iniciar);
+  </script>
+</body>
+</html>
